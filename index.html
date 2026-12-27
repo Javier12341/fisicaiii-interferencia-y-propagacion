@@ -493,9 +493,9 @@ nav button.active { background: #1c82d6; }
           <div class="inline-control" style="margin-top:8px;">
             <label>Superficies:</label>
             <select id="surfaceMode">
-              <option value="both">Edificio y suelo</option>
+              
               <option value="building">Solo edificio</option>
-              <option value="ground">Solo suelo</option>
+              <option value="ground" selected>Solo suelo</option>
             </select>
           </div>
           <button id="simulateBtn" class="primary-btn">▶ Simular pulsos</button>
@@ -532,9 +532,10 @@ nav button.active { background: #1c82d6; }
       <div class="bottom-card">
         <div class="bottom-left">
           <div class="tabs">
-            <button class="tab active" data-tab="waveChart">Ondas en el receptor</button>
-            <button class="tab" data-tab="distChart">Señal según la distancia</button>
+            <button class="tab active" data-tab="waveChart">Ondas</button>
+            <button class="tab" data-tab="distChart">Según distancia</button>
             <button class="tab" data-tab="timeChart">Tiempos</button>
+            <button class="tab" data-tab="divChart">Diversidad</button>
             <select id="timeAxis"><option value="dist">vs distancia</option><option value="txHeight">vs altura</option><option value="freqGHz">vs frecuencia</option></select>
             <span class="hint" id="distHint">Haz clic en la curva para mover el celular</span>
             <button class="export-btn" data-export="bottom">⬇ Exportar</button>
@@ -542,7 +543,8 @@ nav button.active { background: #1c82d6; }
           <div class="wave-chart-box">
             <canvas id="waveChart"></canvas></div>
           <div class="wave-chart-box off"><canvas id="distChart"></canvas></div>
-          <div class="wave-chart-box off"><canvas id="timeChart"></canvas>
+          <div class="wave-chart-box off"><canvas id="timeChart"></canvas></div>
+          <div class="wave-chart-box off"><canvas id="divChart"></canvas>
           </div>
         </div>
         <div class="bottom-right">
@@ -645,7 +647,7 @@ const state = {
   mode: 'auto',
   showDirect: true,
   showReflect: true,
-  surfaceMode: 'both',
+  surfaceMode: 'ground', sep: 0.09, hr: 1.65,
   showWaves: true,
   showIntensity: false,
   time: 0,
@@ -1192,10 +1194,20 @@ const powerChart = new Chart(document.getElementById('powerChart'), {
 // 6. FÍSICA REAL Y GEOMETRÍA
 // ==========================================================
 function getPhysics() {
+  const p = getPhysicsUno();
+  state.hr = 1.65 + state.sep;
+  const q = getPhysicsUno();
+  state.hr = 1.65;
+  p.P2 = q.P; p.Psel = Math.max(p.P, q.P);
+  p.mejora = p.P > 1e-4 ? (p.Psel - p.P) / p.P * 100 : 0;
+  return p;
+}
+
+function getPhysicsUno() {
   const lam = C / (state.freqGHz * 1e9);
   const D = state.dist;
   const ht = state.txHeight;
-  const hr = 1.65; // altura del punto de recepción del celular
+  const hr = state.hr; // altura de la antena receptora
 
   // Torre a la izquierda, celular a la derecha, separados exactamente por D
   const xTx = -D / 2;
@@ -1538,6 +1550,7 @@ function updateAll() {
   updateCharts(phys);
   updateDistChart(phys);
   updateTimes(phys);
+  updateDiversidad(phys);
   camera.zoom = Math.min(1, 12 / state.dist);   // encuadra distancias grandes
   camera.updateProjectionMatrix();
 }
@@ -1678,7 +1691,7 @@ function updateDistChart(phys) {
 
 document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === tab));
-  ['waveChart', 'distChart', 'timeChart'].forEach(id =>
+  ['waveChart', 'distChart', 'timeChart', 'divChart'].forEach(id =>
     document.getElementById(id).parentElement.classList.toggle('off', id !== tab.dataset.tab));
 }));
 
@@ -1686,6 +1699,8 @@ document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', (
 // EXPORTAR A PDF CON LOGO + PESTAÑA 3D ACTIVA (original / alternativa / Young)
 // ==========================================================
 const TITULOS = {
+  divChart: 'Diversidad: P1, P2 y Psel = max(P1, P2)',
+  fasores: 'Diagrama fasorial',
   waveChart: 'Ondas en el receptor',
   distChart: 'Señal según la distancia',
   timeChart: 'Tiempo de llegada (ns)',
@@ -1768,7 +1783,7 @@ window.exportarExperimentoActivo = function () {
 };
 
 async function exportar(que) {
-  if (que === 'all' && window.exportarExperimentoActivo) {
+  if (que === 'all' && window.exportarExperimentoActivo && document.getElementById('experimentSelect')?.value !== 'original') {
     const alt = window.exportarExperimentoActivo();
     if (alt) {
       const report = document.getElementById('report');
@@ -1858,6 +1873,77 @@ function updateTimes(phys) {
 
 document.getElementById('timeAxis').addEventListener('change', updateAll);
 
+// ==========================================================
+// DIVERSIDAD Y FASORES
+// ==========================================================
+document.querySelector('.left-panel').insertAdjacentHTML('afterbegin', `<div class="section" style="padding:8px 12px">
+  <b>Segunda antena receptora</b><br>Separación vertical: <b id="sepO">0.09 m</b>
+  <input type="range" id="sep" min="0.01" max="0.5" step="0.01" value="0.09" style="width:100%"></div>`);
+document.getElementById('sep').addEventListener('input', e => {
+  state.sep = +e.target.value;
+  document.getElementById('sepO').textContent = state.sep.toFixed(2) + ' m';
+  updateAll();
+});
+document.getElementById('eqDelta').closest('.section').insertAdjacentHTML('afterend', `<div class="section" style="padding:8px 12px">
+  <b>Fasores y diversidad</b><canvas id="fasores" width="300" height="190" style="width:100%;background:#051326;border-radius:8px;margin:6px 0"></canvas>
+  <div class="eq-card" id="eqSel"></div></div>`);
+
+const divChart = new Chart(document.getElementById('divChart'), {
+  type: 'line',
+  data: { datasets: [['P1 (antena 1)', '#38bdf8', 1.5, []], ['P2 (antena 2)', '#fbbf24', 1.5, []], ['Psel', '#4ade80', 3, [6, 4]]]
+    .map(([label, color, w, dash]) => ({ label, data: [], borderColor: color, backgroundColor: color, borderWidth: w, borderDash: dash, pointRadius: 0 })) },
+  options: { responsive: true, maintainAspectRatio: false, animation: false,
+    plugins: { legend: { position: 'right', labels: { boxWidth: 10 } } },
+    scales: { x: { type: 'linear', title: { display: true, text: 'Distancia D (m)' } }, y: { beginAtZero: true, title: { display: true, text: 'P/Pd' } } } }
+});
+
+// Puntos 1 y 2 sobre el celular (esquema, no a escala): en verde la antena elegida
+const antenas = [0, 1].map(i => {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 14), new THREE.MeshBasicMaterial({ color: 0x64748b, depthTest: false }));
+  m.renderOrder = 5; scene.add(m); return m;
+});
+
+function fasores(phys) {
+  const c = document.getElementById('fasores'), g = c.getContext('2d');
+  const k = 65, x0 = 95, y0 = 95, x1 = x0 + k;
+  const x2 = x1 + k * phys.bEq * Math.cos(phys.delta), y2 = y0 - k * phys.bEq * Math.sin(phys.delta);
+  g.clearRect(0, 0, 300, 190);
+  const flecha = (a, b, x, y, color) => {
+    const t = Math.atan2(y - b, x - a);
+    g.strokeStyle = g.fillStyle = color; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(a, b); g.lineTo(x, y); g.stroke();
+    if (Math.hypot(x - a, y - b) < 4) return;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x - 9 * Math.cos(t - 0.45), y - 9 * Math.sin(t - 0.45));
+    g.lineTo(x - 9 * Math.cos(t + 0.45), y - 9 * Math.sin(t + 0.45)); g.fill();
+  };
+  flecha(x0, y0, x1, y0, '#38bdf8');
+  flecha(x1, y0, x2, y2, '#fbbf24');
+  flecha(x0, y0, x2, y2, '#4ade80');
+  g.font = '12px Segoe UI';
+  [['Directa = 1', '#38bdf8'], [`Eco b = ${phys.bEq.toFixed(2)}, δ = ${phys.deltaDeg.toFixed(0)}°`, '#fbbf24'], [`Resultante = ${phys.ampResult.toFixed(2)}`, '#4ade80']]
+    .forEach(([t, color], i) => { g.fillStyle = color; g.fillText(t, 8, 15 + i * 15); });
+}
+
+function updateDiversidad(phys) {
+  fasores(phys);
+  const mejor = phys.P2 > phys.P ? 1 : 0;
+  antenas.forEach((m, i) => {
+    m.position.set(phys.Rx.x, phys.Rx.y + 0.75 + i * 0.5, 0);
+    m.material.color.set(i === mejor ? 0x4ade80 : 0x64748b);
+  });
+  document.getElementById('eqSel').innerHTML =
+    `P<sub>sel</sub> = max(P<sub>1</sub>, P<sub>2</sub>)<br>= max(${phys.P.toFixed(3)}, ${phys.P2.toFixed(3)}) = <span class="highlight">${phys.Psel.toFixed(3)}</span><br>Se elige la antena ${mejor + 1}`;
+  const actual = state.dist, a = Math.max(4, actual - 3), b = Math.min(25, a + 6), series = [[], [], []];
+  for (let i = 0; i <= 240; i++) {
+    const x = state.dist = a + (b - a) * i / 240, p = getPhysics();
+    [p.P, p.P2, p.Psel].forEach((y, n) => series[n].push({ x, y }));
+  }
+  state.dist = actual;
+  series.forEach((d, n) => divChart.data.datasets[n].data = d);
+  Object.assign(divChart.options.scales.x, { min: a, max: b });
+  divChart.update();
+}
+
 // Inicio
 onResize();
 updateAll();
@@ -1924,7 +2010,7 @@ animate();
     noecho: () => set('bRatio', 0),
     strong: () => set('bRatio', 1),
     wifi5: () => set('freq', 5.8),
-    reset: () => { set('freq', 2.4); set('txHeight', 3.5); set('dist', 10); set('bRatio', 0.8); set('phiRef', 180); set('surfaceMode', 'both', 'change'); }
+    reset: () => { set('freq', 2.4); set('txHeight', 3.5); set('dist', 10); set('bRatio', 0.8); set('phiRef', 180); set('surfaceMode', 'ground', 'change'); }
   };
   function goTo(better) {
     set('interfMode', 'auto', 'change');
@@ -2294,7 +2380,7 @@ const $=id=>document.getElementById(id), view=$('youngView'), plot=$('youngPlot'
 const W=20; // la pantalla muestra de -20 mm a +20 mm
 const par=()=>({lam:$('yLam').value*1e-9,a:$('yA').value*1e-3,d:$('yD').value*1e-3,L:+$('yL').value,one:$('yOne').checked});
 function I(mm,p){
-  const y=mm/1000, s=y/Math.hypot(y,p.L), u=Math.PI*p.a*s/p.lam;
+  const y=mm/1000, s=y/p.L, u=Math.PI*p.a*s/p.lam;
   const env=Math.abs(u)<1e-9?1:(Math.sin(u)/u)**2;
   return p.one?env/4:env*Math.cos(Math.PI*p.d*s/p.lam)**2;
 }
@@ -2386,9 +2472,9 @@ function refresh(){
   const p=par(),c=rgb(p.lam*1e9),yp=+$('yP').value;
   lab.querySelectorAll('input[type=range]').forEach(i=>$(i.id+'O').textContent=(+i.value).toFixed({yLam:1,yD:3,yA:3,yL:2,yP:2}[i.id])+' '+i.dataset.u);
   draw(p,c);rebuild(p);
-  const dy=p.lam*p.L/p.d*1000,y1=p.lam*p.L/p.a*1000,s=yp/1000/Math.hypot(yp/1000,p.L),dr=p.d*s,m=dr/p.lam,f=Math.abs(m-Math.round(m));
+  const dy=p.lam*p.L/p.d*1000,y1=p.lam*p.L/p.a*1000,s=yp/1000/p.L,dr=p.d*s,m=dr/p.lam,f=Math.abs(m-Math.round(m));
   const tipo=p.one?'Solo difracción (una rendija)':f<0.1?'Máximo: interferencia constructiva':f>0.4?'Mínimo: interferencia destructiva':'Intermedio';
-  $('yPoint').innerHTML=`Diferencia de caminos:<br>Δr = d sen θ = <b>${(dr*1e9).toFixed(1)} nm</b><br>Δr / λ = <b>${m.toFixed(2)}</b><br>Desfase δ = 2πΔr/λ = <b>${(2*Math.PI*m).toFixed(2)} rad</b><br>I/I₀ = <b>${I(yp,p).toFixed(3)}</b><br><b style="color:#fbbf24">${tipo}</b>`;
+  $('yPoint').innerHTML=`Diferencia de caminos:<br>Δr = d y / L = <b>${(dr*1e9).toFixed(1)} nm</b><br>Δr / λ = <b>${m.toFixed(2)}</b><br>Desfase δ = 2πΔr/λ = <b>${(2*Math.PI*m).toFixed(2)} rad</b><br>I/I₀ = <b>${I(yp,p).toFixed(3)}</b><br><b style="color:#fbbf24">${tipo}</b>`;
   $('yDy').textContent=p.one?'—':dy.toFixed(2)+' mm';$('yY1').textContent=y1.toFixed(2)+' mm';
   $('yW0').textContent=(2*y1).toFixed(2)+' mm';$('yN').textContent=p.one?'—':2*Math.ceil(p.d/p.a-1e-6)-1;
   dirty=false;
@@ -2414,6 +2500,7 @@ window.__exportarYoung=()=>{
   <p>Δy = ${$('yDy').textContent} · máximo central = ${$('yW0').textContent}</p><h3>En el punto P (y = ${$('yPO').textContent})</h3><div>${$('yPoint').innerHTML}</div>`;
 };
 // Young es la primera pestaña al abrir
+['sources','ground','room'].forEach(v=>sel.querySelector(`option[value="${v}"]`)?.remove());
 sel.value='young';sel.dispatchEvent(new Event('change'));
 })();
 </script>
@@ -2425,5 +2512,86 @@ sel.value='young';sel.dispatchEvent(new Event('change'));
 .ybtns button{flex:1;background:#0f3b66;color:#fff;border:1px solid #2bb8ff;border-radius:6px;padding:5px 2px;cursor:pointer;font-size:12px}
 </style>
 
+<script>
+// Young en la vida real: dos antenas en fase y un auto que cruza las franjas
+(() => {
+const lab=document.getElementById('youngLab'), $=id=>document.getElementById(id), C=3e8;
+const abrir=document.createElement('button');abrir.className='primary-btn';abrir.textContent='Ver en la vida real (3D)';
+lab.querySelector('.ypanel').prepend(abrir);
+const ctl=(id,t,min,max,step,v)=>`<label>${t} <b id="${id}O"></b><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${v}"></label>`;
+const box=document.createElement('div');box.id='yRoad';box.hidden=true;
+box.innerHTML=`<div id="yr3d"></div><aside><button id="yrBack">Volver al laboratorio</button>
+<h3>Young con ondas de radio</h3><p>Dos antenas emiten la misma señal en fase. Hacen el papel de las dos rendijas y la carretera es la pantalla.</p>
+${ctl('yrF','Frecuencia (MHz)',88,108,0.5,100)}${ctl('yrD','Separación d (m)',6,30,1,15)}${ctl('yrL','Distancia a la carretera L (m)',40,90,1,60)}${ctl('yrY','Posición del auto y (m)',-40,40,0.1,0)}
+<button id="yrPlay">Pausar auto</button><div id="yrInfo"></div></aside>`;
+document.body.appendChild(box);
+const view=$('yr3d'),V=(x,y,z)=>new THREE.Vector3(x,y,z);
+let scene,cam,ren,orbit,car,carMat,road,tex,cv,lines,towers=[],rings=[],raf=0,dir=1,play=true,last=0,clock=0,dirty=true;
+const basic=(color,extra={})=>new THREE.MeshBasicMaterial({color,...extra});
+const add=(geo,mat,p,parent=scene)=>{const m=new THREE.Mesh(geo,mat);m.position.copy(p);parent.add(m);return m};
+const datos=y=>{const d=+$('yrD').value,L=+$('yrL').value,lam=C/($('yrF').value*1e6),r1=Math.hypot(L,y+d/2),r2=Math.hypot(L,y-d/2),m=(r1-r2)/lam;return{d,L,lam,r1,r2,m,I:Math.cos(Math.PI*m)**2}};
+const color=I=>new THREE.Color().setHSL(0.33*I,0.85,0.2+0.3*I);
+function init(){
+  scene=new THREE.Scene();scene.background=new THREE.Color(0x06142a);
+  cam=new THREE.PerspectiveCamera(42,1,1,600);cam.position.set(-55,52,62);
+  ren=new THREE.WebGLRenderer({antialias:true});view.appendChild(ren.domElement);
+  orbit=new THREE.OrbitControls(cam,ren.domElement);orbit.target.set(28,0,0);
+  const g=add(new THREE.PlaneGeometry(240,240),basic(0x0b2138),V(30,-0.1,0));g.rotation.x=-Math.PI/2;
+  for(let i=0;i<46;i++){const x=(i*37)%45+6,z=(i%2?1:-1)*(45+(i*13)%25);add(new THREE.ConeGeometry(1.6,5,8),basic(i%3?0x166534:0x15803d),V(x,2.5,z))}
+  for(let i=0;i<2;i++){
+    const t=new THREE.Group();scene.add(t);towers.push(t);
+    add(new THREE.CylinderGeometry(0.25,1.4,14,4,6,true),basic(0xbfd3ee,{wireframe:true}),V(0,7,0),t);
+    add(new THREE.SphereGeometry(0.9,16,12),basic(i?0xfbbf24:0x38bdf8),V(0,14.5,0),t);
+    for(let j=0;j<6;j++){const r=add(new THREE.TorusGeometry(1,0.004,6,96),basic(i?0xfbbf24:0x38bdf8,{transparent:true}),V(0,0.3,0),t);r.rotation.x=Math.PI/2;rings.push({r,j})}
+  }
+  cv=document.createElement('canvas');cv.width=8;cv.height=1024;tex=new THREE.CanvasTexture(cv);
+  road=add(new THREE.PlaneGeometry(9,84),basic(0xffffff,{map:tex}),V(60,0.05,0));road.rotation.x=-Math.PI/2;
+  car=new THREE.Group();scene.add(car);carMat=basic(0x4ade80);
+  add(new THREE.BoxGeometry(3.4,1.4,6),carMat,V(0,1.6,0),car);add(new THREE.BoxGeometry(3,1.2,3),basic(0xdbeafe),V(0,2.9,-0.3),car);
+  for(const x of [-1.8,1.8])for(const z of [-2,2]){const w=add(new THREE.CylinderGeometry(0.8,0.8,0.5,14),basic(0x020617),V(x,0.8,z),car);w.rotation.z=Math.PI/2}
+  car.bars=[0,1,2,3,4].map(i=>add(new THREE.BoxGeometry(0.7,1+i,0.7),basic(0x1e3a5f),V(0,5+(1+i)/2,-2+i),car));
+  lines=[0x38bdf8,0xfbbf24].map(c=>{const l=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:c}));scene.add(l);return l});
+}
+function update(){
+  const y=+$('yrY').value,p=datos(y);
+  ['yrF','yrD','yrL','yrY'].forEach(id=>$(id+'O').textContent=$(id).value);
+  if(dirty){
+    const g=cv.getContext('2d');
+    for(let j=0;j<1024;j++){const I=datos((j/1023-0.5)*84).I;g.fillStyle='#'+color(I).getHexString();g.fillRect(0,j,8,1)}
+    tex.needsUpdate=true;road.position.x=p.L;towers[0].position.z=-p.d/2;towers[1].position.z=p.d/2;dirty=false;
+  }
+  car.position.set(p.L,0,y);carMat.color.copy(color(p.I));
+  const n=Math.ceil(p.I*5);car.bars.forEach((b,i)=>b.material.color.set(i<n?0x4ade80:0x1e3a5f));
+  lines.forEach((l,i)=>l.geometry.setFromPoints([V(0,14.5,(i?1:-1)*p.d/2),V(p.L,3,y)]));
+  const tipo=p.I>0.75?'Franja brillante: buena señal':p.I<0.25?'Franja oscura: la señal se pierde':'Zona intermedia';
+  $('yrInfo').innerHTML=`<p>λ = c/f = <b>${p.lam.toFixed(2)} m</b><br>r₁ = ${p.r1.toFixed(2)} m · r₂ = ${p.r2.toFixed(2)} m<br>Δr / λ = <b>${p.m.toFixed(2)}</b><br>I/I₀ = cos²(πΔr/λ) = <b>${p.I.toFixed(2)}</b></p>
+  <p style="color:${p.I>0.75?'#4ade80':p.I<0.25?'#f87171':'#fbbf24'};font-size:17px"><b>${tipo}</b></p><p>Cerca del centro, separación entre franjas: Δy ≈ λL/d = <b>${(p.lam*p.L/p.d).toFixed(1)} m</b></p>`;
+}
+function tick(t){
+  if(box.hidden)return;raf=requestAnimationFrame(tick);
+  const dt=Math.min(0.05,(t-last)/1000||0);last=t;clock+=dt;
+  if(play){let y=+$('yrY').value+dir*dt*7;if(Math.abs(y)>=40){dir=-dir;y=Math.sign(y)*40}$('yrY').value=y}
+  rings.forEach(({r,j})=>{const f=(clock*0.25+j/6)%1;r.scale.setScalar(1+f*55);r.material.opacity=0.7*(1-f)});
+  const w=view.clientWidth,h=view.clientHeight;
+  if(ren.domElement.clientWidth!==w||ren.domElement.clientHeight!==h){ren.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()}
+  update();orbit.update();ren.render(scene,cam);
+}
+const cerrar=()=>{box.hidden=true;cancelAnimationFrame(raf)};
+abrir.onclick=()=>{box.hidden=false;if(!scene)init();dirty=true;last=0;raf=requestAnimationFrame(tick)};
+$('yrBack').onclick=cerrar;document.querySelector('.topbar').addEventListener('click',cerrar);
+box.addEventListener('input',e=>{if(e.target.id==='yrY'){play=false;$('yrPlay').textContent='Mover auto'}else dirty=true});
+$('yrPlay').onclick=()=>{play=!play;$('yrPlay').textContent=play?'Pausar auto':'Mover auto'};
+})();
+</script>
+<style>
+#yRoad{position:fixed;inset:56px 0 0;z-index:30;background:#061325;display:grid;grid-template-columns:minmax(0,1fr) 320px;grid-template-rows:minmax(0,1fr)}
+#yRoad[hidden]{display:none}
+#yr3d{position:relative;overflow:hidden;min-height:0}#yr3d canvas{position:absolute;display:block}
+#yRoad aside{overflow-y:auto;background:#07182e;border-left:1px solid #174a7c;padding:12px 14px;line-height:1.5;font-size:13px}
+#yRoad h3{color:#63d2ff;margin:8px 0 4px}
+#yRoad label{display:block;margin-top:8px}#yRoad label b{float:right;color:#63d2ff}#yRoad input{width:100%}
+#yRoad button{background:#0f3b66;color:#fff;border:1px solid #2bb8ff;border-radius:7px;padding:6px 12px;cursor:pointer;margin:4px 0}
+</style>
+<style>.tab{font-size:12px;padding:2px 4px}.left-panel input#sep{accent-color:#4ade80}</style>
 </body>
 </html>
